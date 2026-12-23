@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="application-name" content="Pinky Tracker Viewer">
+<meta name="version" content="1.0.0">
+<title>Pinky Tracker Viewer v1.0.0 · Cairn</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;background:#060b15;color:#ebf6ff;font:15px/1.5 system-ui,sans-serif}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 30% 0,#10324388,transparent 60%)}
+main{width:min(1110px,94%);margin:auto;padding:clamp(2rem,10vh,7rem) 0}
+header,.bar,.tag{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}
+.tag,.version{font:600 12px/1.4 ui-monospace,monospace;letter-spacing:.06em}
+.tag{color:#81f4d2}.version,footer{color:#9db2d0}
+h1{font-size:clamp(2.2rem,6vw,4.4rem);letter-spacing:-.055em;line-height:1.06;margin:30px 0 18px}
+.logo{display:inline-grid;gap:2px;justify-items:center;align-self:center}
+.logo i{display:block;height:5px;background:currentColor;border-radius:8px;width:24px}
+.logo i:first-child{width:10px}.logo i:nth-child(2){width:17px}
+.bar{padding:15px 0 24px}#status{color:#b9cde8;margin:0;max-width:55ch}#status.warn{color:#ffc673}
+button{appearance:none;font:inherit;font-weight:700;color:#04242b;background:#82e9fe;border:0;border-radius:12px;cursor:pointer;padding:13px 21px}
+button:hover{background:#acf4ff}button:active{transform:translateY(1px)}
+button:focus-visible,summary:focus-visible{outline:3px solid #98cffa;outline-offset:4px}
+footer{font-size:12px;padding-top:18px;border-top:1px solid #1f3048}
+footer summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}
+[hidden]{display:none!important}
+@media(max-width:640px){button{width:100%}.bar{gap:18px}main{padding-top:24px}}
+</style>
+</head>
+<body>
+<main>
+<header><span class="tag"><span aria-hidden="true" class="logo"><i></i><i></i><i></i></span>CAIRN / OFFLINE</span><span class="version">VIEWER v1.0.0</span></header>
+<h1>Pinky Tracker</h1>
+<div class="bar">
+<p id="status" role="status">Open a saved tracker JSON file. It stays on this device.</p>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<button type="button" id="open">Open snapshot</button>
+</div>
+<section id="viewer" aria-label="Saved tracker snapshot" hidden>
+<!--COMPONENT-->
+</section>
+<footer>
+<details><summary>About this viewer · AGPL-3.0</summary>
+<p>Read-only view of a saved Pinky Tracker v1 snapshot. Lease counts reflect the sample time. The viewer checks format and age. It cannot authenticate a saved file.</p>
+<p>Offline edition, December 2026. Includes the Flowboard tracker renderer and a local file reader. Distributed without warranty.</p>
+<pre><!--LICENSE--></pre>
+</details>
+</footer>
+</main>
+<script>
+/*RENDERER*/
+(() => {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const card = byId('pinky-tracker');
+  const input = byId('file');
+  const button = byId('open');
+  const status = byId('status');
+  let latest = null;
+  let request = 0;
+
+  function feedback(message, warning = false) {
+    status.textContent = message;
+    status.classList.toggle('warn', warning);
+  }
+
+  function compatible(t) {
+    if (!t || t.schema !== 'pinky-tracker/1' || t.release !== card.dataset.release ||
+        t.source !== 'internal' || t.leader_read !== true || t.ttl_s !== 300 ||
+        !Number.isFinite(t.lease_s) || t.lease_s <= 0 || PinkyTracker.age(t.as_of, Date.now()) === null)
+      return false;
+    const counts = ['open','live','expired','unknown','unclaimed','owners','waiting_30m',
+                    'active','terminal','undated','concluded','incomplete','redirected','reasoning'];
+    return counts.every(k => Number.isSafeInteger(t[k]) && t[k] >= 0) &&
+           t.open === t.live + t.expired + t.unknown + t.unclaimed &&
+           t.owners <= t.live && t.waiting_30m <= t.unclaimed;
+  }
+
+  button.addEventListener('click', () => input.click());
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    if (!file) return;
+    input.value = '';
+    const ticket = ++request;
+    const prior = latest === null ? '' : ' Previous snapshot retained.';
+    if (file.size > 8 * 1024 * 1024) {
+      feedback('Choose a JSON file up to 8 MiB.' + prior, true);
+      return;
+    }
+    feedback('Reading local snapshot…');
+    try {
+      const value = JSON.parse(await file.text());
+      if (request !== ticket) return;
+      const sample = value && (value.tracker || value);
+      if (!compatible(sample)) {
+        feedback('Expected a compatible Pinky Tracker v1 snapshot.' + prior, true);
+        return;
+      }
+      const at = Date.parse(sample.as_of);
+      if (latest !== null && at < latest) {
+        feedback('Older file. Reopen this viewer to inspect it.' + prior, true);
+        return;
+      }
+      if (latest === null) {
+        PinkyTracker.mount(card, sample, false);
+        card.open = true;
+      } else {
+        PinkyTracker.accept(sample);
+      }
+      latest = at;
+      byId('viewer').hidden = false;
+      button.textContent = 'Open another';
+      feedback('Local snapshot · Read only · No automatic refresh');
+    } catch {
+      if (request === ticket) feedback('Could not read this JSON file.' + prior, true);
+    }
+  });
+})();
+</script>
+</body>
+</html>
